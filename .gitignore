@@ -1,5 +1,7 @@
-*.cpp
+build/
 *.exe
+*.obj
+*.o
 *.bin
 *.json
 .vscode/
