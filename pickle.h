@@ -1,173 +1,133 @@
-/**                        -*- @c C/C++ headers -*-
-*
-*                        -*- @c #include"pickle.h" -*-
-*
-*                          -*- @version @c 1.0.1 -*-
-**/
-
 /**
- * @warning This Pickle @class can't pickle the object of those class which contains pointers in their data_members @c like vector, string etc.
- * 
- * @e Just_for_Educational_Purpose.
- * 
- * @author Usama Azad.
- * 
- * @a Just_Pickle_C++_Objects.
- * 
- * @file "pickle.h" for portable representations of C++ objects.
- * 
- * @functions:
- * {
- *      @c dump()
- *      @c load()
- *      @c dumps()
- *      @c loads()
- * }
- * 
- * @desc Created on 08-08-2020 07:00:00 pm.
- * 
- * @copyright All Right are Reserved.
- * 
-**/
+ * @file pickle.h
+ * @brief Header-only binary save/load of plain C++ objects and arrays.
+ * @version 1.1.0
+ *
+ * @author Usama Azad
+ *
+ * Copyright (c) 2020-2021 Usama Azad. Licensed under the MIT License (see LICENSE).
+ * SPDX-License-Identifier: MIT
+ *
+ * Objects are written as their raw bytes, so only trivially copyable types
+ * (ints, floats, plain structs, std::array of those, ...) are supported.
+ * Types that own heap memory (std::string, std::vector, raw pointers) are
+ * rejected at compile time. Files are only guaranteed to load on the same
+ * platform / compiler / ABI that wrote them.
+ *
+ * Functions: dump(), load(), dumps(), loads()
+ */
 
-
-#ifndef __pickle_H__
-#define __pickle_H__
+#ifndef PICKLE_H
+#define PICKLE_H
 
 #ifdef __cplusplus
 
 #include "pickleException.h"
-#include <fstream>
 
-/**
- * @namespace @c usa : Pakage name for @class Pickle. 
-**/
+#include <cstddef>
+#include <fstream>
+#include <string>
+#include <type_traits>
+
+/** Namespace of the Pickle class. */
 namespace usa
 {
 
     /**
-     * @class Pickle for portable representations of C++ objects.
-     * 
-     * @warning This Pickle @class can't pickle the object of those class which contains pointers in their data_members @c like vector, string etc.
-     * 
-     * @a Just_Pickle_C++_Objects.
-     * 
-     * @methods:
-     * {
-     *      @c dump()
-     *      @c load()
-     *      @c dumps()
-     *      @c loads()
-     * }
-    **/
+     * Saves objects to, and loads them from, binary files.
+     *
+     * File names are given WITHOUT an extension; ".bin" is appended.
+     * All functions throw (see pickleException.h):
+     *   file_name_error  - name contains '.' or '*'
+     *   file_open_error  - file could not be opened
+     *   file_write_error - write failed
+     *   file_read_error  - read failed or file too short
+     */
     class Pickle
     {
-
     public:
-        /**
-         * @brief @c dump() receive file name @c without_Extension as first parameter then create the file and pickle the object (given as second parameter) into this file.
-         * @param filename:string receive file name without Extension then create the file and pickle the object into this file.
-         * @param __obj:T receive @c non_empty_object of type T and pickle the object into file.
-         * @return returns nothing.
-        **/
-        template<typename T>
-        void dump(std::string filename, T &__obj)
-        {
-            if (!check_file_name(filename))
-                throw file_name_error();
-
-            filename = filename + std::string(".bin");
-
-            std::ofstream fout(filename, std::ios::binary);
-
-            if (!fout.is_open())
-                throw file_open_error();
-
-            fout.write((const char *)&__obj, sizeof(__obj));
-            fout.close();
-        }
-
-
-    public:
-        /**
-         * @brief @c load() receive file name @c without_Extension as first parameter then read the file and retrieve the pickled object from the file and stores it into the object given as second parameter.
-         * @param filename:string receive file name without Extension and then read the file and retrieve the pickled object from file.
-         * @param __obj:T receive @c empty_Object of type T and then copy the pickled object which is retrieve from file.
-         * @return returns nothing.
-        **/
+        /** Writes @p obj to "<filename>.bin", replacing any existing file. */
         template <typename T>
-        void load(std::string filename, T &__obj)
+        void dump(const std::string &filename, const T &obj)
         {
-            if (!check_file_name(filename))
-                throw file_name_error();
+            static_assert(std::is_trivially_copyable<T>::value,
+                          "Pickle can only store trivially copyable types (no std::string, std::vector or pointers).");
 
-            filename = filename + std::string(".bin");
-
-            std::ifstream fin(filename, std::ios::binary);
-
-            if (!fin.is_open())
-                throw file_open_error();
-
-            fin.read((char *)&__obj, sizeof(__obj));
-            fin.close();
+            std::ofstream fout = open_out(filename);
+            fout.write(reinterpret_cast<const char *>(&obj), sizeof(obj));
+            finish_out(fout);
         }
 
+        /** Reads "<filename>.bin" into @p obj. */
+        template <typename T>
+        void load(const std::string &filename, T &obj)
+        {
+            static_assert(std::is_trivially_copyable<T>::value,
+                          "Pickle can only load trivially copyable types (no std::string, std::vector or pointers).");
 
-    public:
-        /**
-         * @brief @c dumps() receive file name @c without_Extension as first parameter then create the file and pickle the Array of objects (given as second parameter) into this file.
-         * @param filename:string receive file name without Extension then create the file and pickle the Array of objects into this file.
-         * @param __obj:T receive @c non_empty_Array_of_objects of type T and pickle the objects into file.
-         * @return returns nothing.
-        **/
-        template<typename T,size_t n>
-        void dumps(std::string filename, T (&__obj)[n])
+            std::ifstream fin = open_in(filename);
+            fin.read(reinterpret_cast<char *>(&obj), sizeof(obj));
+            if (!fin)
+                throw file_read_error();
+        }
+
+        /** Writes every element of the C array @p arr to "<filename>.bin", replacing any existing file. */
+        template <typename T, std::size_t n>
+        void dumps(const std::string &filename, const T (&arr)[n])
+        {
+            static_assert(std::is_trivially_copyable<T>::value,
+                          "Pickle can only store trivially copyable types (no std::string, std::vector or pointers).");
+
+            std::ofstream fout = open_out(filename);
+            fout.write(reinterpret_cast<const char *>(arr), sizeof(arr));
+            finish_out(fout);
+        }
+
+        /** Reads "<filename>.bin" into the C array @p arr. */
+        template <typename T, std::size_t n>
+        void loads(const std::string &filename, T (&arr)[n])
+        {
+            static_assert(std::is_trivially_copyable<T>::value,
+                          "Pickle can only load trivially copyable types (no std::string, std::vector or pointers).");
+
+            std::ifstream fin = open_in(filename);
+            fin.read(reinterpret_cast<char *>(arr), sizeof(arr));
+            if (!fin)
+                throw file_read_error();
+        }
+
+    private:
+        static std::ofstream open_out(const std::string &filename)
         {
             if (!check_file_name(filename))
                 throw file_name_error();
 
-            filename = filename + std::string(".bin");
-
-            std::ofstream fout(filename, std::ios::binary | std::ios::app);
-
+            std::ofstream fout(filename + ".bin", std::ios::binary | std::ios::trunc);
             if (!fout.is_open())
                 throw file_open_error();
-
-            for (int i = 0; i < n; i++)
-                fout.write((const char *)&__obj[i], sizeof(__obj[i]));
-
-            fout.close();
+            return fout;
         }
 
+        static void finish_out(std::ofstream &fout)
+        {
+            fout.close();
+            if (fout.fail())
+                throw file_write_error();
+        }
 
-    public:
-        /**
-         * @brief @c loads() receive file name @c without_Extension as first parameter then read the file and retrieve the pickled objects Array from the file and stores it into the Array of objects given as second parameter.
-         * @param filename:string receive file name without Extension and then read the file and retrieve the pickled objects Array from file.
-         * @param __obj:T receive @c empty_Array_of_Objects of type T and then copy the pickled objects Array which is retrieve from file.
-         * @return returns nothing.
-        **/
-        template <typename T, size_t n>
-        void loads(std::string filename, T (&__obj)[n])
+        static std::ifstream open_in(const std::string &filename)
         {
             if (!check_file_name(filename))
                 throw file_name_error();
 
-            filename = filename + std::string(".bin");
-
-            std::ifstream fin(filename, std::ios::binary);
-
+            std::ifstream fin(filename + ".bin", std::ios::binary);
             if (!fin.is_open())
                 throw file_open_error();
-
-            for (int i = 0; i < n; i++)
-                fin.read((char *)&__obj[i], sizeof(__obj[i]));
-
-            fin.close();
+            return fin;
         }
     };
 
 } // namespace usa
 
-#endif
-#endif
+#endif // __cplusplus
+#endif // PICKLE_H
